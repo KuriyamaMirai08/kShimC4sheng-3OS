@@ -213,6 +213,23 @@ static void test_no_ddr_is_valid(void)
     int mo = fdt_path_offset(out, "/memory");
     assert(mo >= 0);
     assert(fdt_getprop(out, mo, "ddr_device_type", NULL) == NULL);
+    assert(fdt_getprop(out, mo, "ddr_size", NULL) == NULL);
+}
+
+static void test_ddr_size_exact(void)
+{
+    init(rt);
+    init(pl);
+    uint64_t banks[2] = { 0x80000000ULL, 0x40000000ULL };
+    int m = mem_node(rt, "memory", banks, 1);
+    assert(fdt_setprop_u32(rt, m, "ddr_size", 16) == 0);
+
+    assert(dt_memory_capture(rt, BYTES, sv, BYTES) == 0);
+    assert(dt_memory_apply(sv, BYTES, pl, BYTES, out, BYTES, ov, BYTES) == 0);
+    int mo = fdt_path_offset(out, "/memory");
+    assert(mo >= 0);
+    const fdt32_t *size = fdt_getprop(out, mo, "ddr_size", NULL);
+    assert(size != NULL && fdt32_ld(size) == 16);
 }
 
 /* ---- 1/1 source cells normalized to root 2/2 ---------------------------- */
@@ -401,6 +418,24 @@ static void test_conflicting_ddr_rejected(void)
     same("runtime conflicting ddr", rt, rt_keep);
 }
 
+static void test_conflicting_ddr_size_rejected(void)
+{
+    init(rt);
+    uint64_t b0[2] = { 0x80000000ULL, 0x40000000ULL };
+    uint64_t b1[2] = { 0x100000000ULL, 0x10000000ULL };
+    mem_node(rt, "memory", b0, 1);
+    mem_node(rt, "memory1", b1, 1);
+    int m0 = fdt_path_offset(rt, "/memory");
+    assert(m0 >= 0);
+    assert(fdt_setprop_u32(rt, m0, "ddr_size", 8) == 0);
+    int m1 = fdt_path_offset(rt, "/memory1");
+    assert(m1 >= 0);
+    assert(fdt_setprop_u32(rt, m1, "ddr_size", 16) == 0);
+    keep(rt_keep, rt);
+    assert(dt_memory_capture(rt, BYTES, sv, BYTES) < 0);
+    same("runtime conflicting ddr_size", rt, rt_keep);
+}
+
 /* ---- tiny buffers ------------------------------------------------------- */
 
 static void test_tiny_buffers(void)
@@ -547,6 +582,15 @@ static void test_invalid_snapshot_inputs(void)
     keep(rt_keep, rt);
     assert(dt_memory_capture(rt, BYTES, sv, BYTES) < 0);
     same("runtime malformed ddr", rt, rt_keep);
+
+    /* malformed ddr_size (3 bytes) */
+    init(rt);
+    init(pl);
+    m = mem_node(rt, "memory", banks, 1);
+    assert(fdt_setprop(rt, m, "ddr_size", bad, sizeof bad) == 0);
+    keep(rt_keep, rt);
+    assert(dt_memory_capture(rt, BYTES, sv, BYTES) < 0);
+    same("runtime malformed ddr_size", rt, rt_keep);
 
     /* malformed region0: 3-byte PROPERTY directly on /ddr-regions, no child */
     init(rt);
@@ -954,6 +998,7 @@ int main(int argc, char **argv)
     test_snapshot_independence();
     test_banks_over_4g();
     test_ddr_bytes_exact();
+    test_ddr_size_exact();
     test_no_ddr_is_valid();
     test_source_1_1_normalization();
     test_payload_phandle_and_source_dropped();
@@ -962,6 +1007,7 @@ int main(int argc, char **argv)
     test_zero_and_overflow_reg_rejected();
     test_no_memory();
     test_conflicting_ddr_rejected();
+    test_conflicting_ddr_size_rejected();
     test_tiny_buffers();
     test_alias_rejected();
     test_ddr_regions();
