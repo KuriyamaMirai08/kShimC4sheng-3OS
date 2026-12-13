@@ -57,10 +57,12 @@ int dt_memory_capture(const void *runtime, size_t runtime_size,
 {
 	uint64_t empty[64];
 	fdt32_t ddr_type;
+	fdt32_t ddr_size;
 	const char *name;
 	const fdt32_t *prop;
 	int plen, err, root, node, memoff;
 	bool have_ddr = false;
+	bool have_ddr_size = false;
 
 	err = fdt_create_empty_tree(empty, sizeof(empty));
 	if (err < 0)
@@ -114,6 +116,38 @@ int dt_memory_capture(const void *runtime, size_t runtime_size,
 			return memoff;
 		err = fdt_setprop(saved, memoff, "ddr_device_type",
 				  &ddr_type, 4);
+		if (err < 0)
+			return err;
+	}
+
+	fdt_for_each_subnode(node, runtime, root) {
+		name = dt_string(runtime, node, "device_type");
+		if (!name || strcmp(name, "memory") != 0)
+			continue;
+		if (!dt_available(runtime, node))
+			continue;
+		prop = fdt_getprop(runtime, node, "ddr_size", &plen);
+		if (!prop)
+			continue;
+		if (plen != 4)
+			return -FDT_ERR_BADVALUE;
+		{
+			fdt32_t val;
+
+			memcpy(&val, prop, sizeof(val));
+			if (have_ddr_size &&
+			    memcmp(&val, &ddr_size, sizeof(val)) != 0)
+				return -FDT_ERR_BADVALUE;
+			ddr_size = val;
+			have_ddr_size = true;
+		}
+	}
+
+	if (have_ddr_size) {
+		memoff = fdt_path_offset(saved, "/memory");
+		if (memoff < 0)
+			return memoff;
+		err = fdt_setprop(saved, memoff, "ddr_size", &ddr_size, 4);
 		if (err < 0)
 			return err;
 	}
@@ -188,6 +222,8 @@ static int check_memory(const void *saved)
 	if (!reg || len <= 0 || (len % 16) != 0)
 		return -FDT_ERR_BADVALUE;
 	if (fdt_getprop(saved, memoff, "ddr_device_type", &len) && len != 4)
+		return -FDT_ERR_BADVALUE;
+	if (fdt_getprop(saved, memoff, "ddr_size", &len) && len != 4)
 		return -FDT_ERR_BADVALUE;
 	return 0;
 }
@@ -279,6 +315,14 @@ static int build_overlay(const void *saved, void *overlay,
 		if (len != 4)
 			return -FDT_ERR_BADVALUE;
 		err = fdt_setprop(overlay, mem, "ddr_device_type", prop, len);
+		if (err < 0)
+			return err;
+	}
+	prop = fdt_getprop(saved, src, "ddr_size", &len);
+	if (prop) {
+		if (len != 4)
+			return -FDT_ERR_BADVALUE;
+		err = fdt_setprop(overlay, mem, "ddr_size", prop, len);
 		if (err < 0)
 			return err;
 	}
